@@ -46,7 +46,7 @@ tracing = { workspace = true, features = ["log"] }
 tracing-subscriber = { workspace = true, features = ["env-filter"] }
 
 [dev-dependencies]
-trycmd = { workspace = true }
+snapbox = { workspace = true, features = ["cmd"] }
 
 [features]
 clipboard = ["dep:arboard"]
