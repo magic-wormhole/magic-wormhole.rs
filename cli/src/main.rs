@@ -849,7 +849,7 @@ fn sender_print_code(
         "This is equivalent to the following link: \u{001B}]8;;{}\u{001B}\\{}\u{001B}]8;;\u{001B}\\",
         &uri, &uri
     )?;
-    if no_qr {
+    if no_qr || std::env::var_os("NO_COLOR").is_some() {
         tracing::debug!("QR option not enabled. Skipping QR code generation.");
     } else {
         let qr_code = qr2term::generate_qr_string(&uri)
@@ -1336,5 +1336,44 @@ mod test {
     #[test]
     fn verify_cli() {
         WormholeCli::command().debug_assert();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn no_color_skips_qr_code() {
+        use std::{io::Read, os::unix::net::UnixStream};
+
+        use magic_wormhole::{Code, Nameplate, Password};
+
+        struct NoColorGuard(Option<std::ffi::OsString>);
+
+        impl Drop for NoColorGuard {
+            fn drop(&mut self) {
+                unsafe {
+                    match &self.0 {
+                        Some(value) => std::env::set_var("NO_COLOR", value),
+                        None => std::env::remove_var("NO_COLOR"),
+                    }
+                }
+            }
+        }
+
+        let _guard = NoColorGuard(std::env::var_os("NO_COLOR"));
+        unsafe { std::env::set_var("NO_COLOR", "1") };
+
+        let (reader, mut writer) = UnixStream::pair().unwrap();
+        let mut term = Term::read_write_pair(reader.try_clone().unwrap(), reader);
+        let code = Code::from_components(unsafe { Nameplate::new_unchecked("7") }, unsafe {
+            Password::new_unchecked("foo-bar")
+        });
+
+        sender_print_code(&mut term, &code, &None, false).unwrap();
+        drop(term);
+
+        let mut output = String::new();
+        writer.read_to_string(&mut output).unwrap();
+
+        assert!(output.contains("This wormhole's code is:"));
+        assert!(!output.contains('▄'));
     }
 }
