@@ -721,6 +721,25 @@ impl std::fmt::Display for TransitInfo {
     }
 }
 
+/// Bind a TCP listener, explicitly allowing both IPv4 and IPv6 connections on IPv6 sockets.
+///
+/// Some platforms and system configurations set `IPV6_V6ONLY` by default, which would make a
+/// listener bound to `[::]` unreachable over IPv4.
+#[cfg(not(target_family = "wasm"))]
+pub(crate) fn bind_tcp_listener(addr: SocketAddr) -> std::io::Result<TcpListener> {
+    let domain = match addr {
+        SocketAddr::V4(_) => socket2::Domain::IPV4,
+        SocketAddr::V6(_) => socket2::Domain::IPV6,
+    };
+    let socket = socket2::Socket::new(domain, socket2::Type::STREAM, None)?;
+    if addr.is_ipv6() {
+        socket.set_only_v6(false)?;
+    }
+    socket.bind(&addr.into())?;
+    socket.listen(128)?;
+    TcpListener::try_from(std::net::TcpListener::from(socket))
+}
+
 /**
  * Initialize a relay handshake
  *
@@ -792,7 +811,7 @@ pub async fn init(
              * the port. In theory, we could, but it really confused the kernel to the point
              * of `accept` calls never returning again.
              */
-            let listener = TcpListener::bind("[::]:0").await?;
+            let listener = bind_tcp_listener("[::]:0".parse().unwrap())?;
 
             /* Find our ports, iterate all our local addresses, combine them with the ports and that's our hints */
             let port = socket.local_addr()?.as_socket().unwrap().port();
@@ -1479,6 +1498,23 @@ mod test {
             serde_json::to_value(Abilities::FORCE_DIRECT).unwrap(),
             json!([{"type": "direct-tcp-v1"}])
         );
+    }
+
+    #[test]
+    #[cfg(not(target_family = "wasm"))]
+    pub fn test_bind_tcp_listener_dual_stack() {
+        let listener = bind_tcp_listener("[::]:0".parse().unwrap()).unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let client = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
+        let (_stream, _peer) = futures_lite::future::block_on(listener.accept()).unwrap();
+        drop(client);
+
+        let listener = bind_tcp_listener("127.0.0.1:0".parse().unwrap()).unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let client = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
+        let (_stream, peer) = futures_lite::future::block_on(listener.accept()).unwrap();
+        assert!(peer.is_ipv4());
+        drop(client);
     }
 
     #[test]
