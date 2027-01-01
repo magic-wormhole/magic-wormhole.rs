@@ -13,15 +13,15 @@
 //! and received as they come in, no additional buffering is applied. (Under the assumption that those applications
 //! that need buffering already do it on their side, and those who don't, don't.)
 
-use crate::transit::TransitRole;
+use crate::transit::{TransitRole, bind_tcp_listener};
 
 use super::*;
-use async_net::TcpListener;
 use futures::{AsyncReadExt, AsyncWriteExt, Future, SinkExt, StreamExt, TryStreamExt};
 use serde_derive::{Deserialize, Serialize};
 use std::{
     borrow::Cow,
     collections::{HashMap, HashSet},
+    net::SocketAddr,
     rc::Rc,
     sync::Arc,
 };
@@ -632,7 +632,7 @@ pub async fn connect(
                 .zip(custom_ports.iter().copied().chain(std::iter::repeat(0))),
         )
         .then(|(address, port)| async move {
-            let connection = TcpListener::bind((bind_address, port)).await?;
+            let connection = bind_tcp_listener(SocketAddr::new(bind_address, port))?;
             let port = connection.local_addr()?.port();
             Result::<_, std::io::Error>::Ok((connection, port, address))
         })
